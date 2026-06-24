@@ -9,7 +9,8 @@ const Storage = (function() {
     KNOWLEDGE_PROGRESS: 'deutsch_knowledge_progress',
     DAILY_STATS: 'deutsch_daily_stats',
     SETTINGS: 'deutsch_settings',
-    QUIZ_RECORDS: 'deutsch_quiz_records'
+    QUIZ_RECORDS: 'deutsch_quiz_records',
+    STARRED_WORDS: 'deutsch_starred_words'
   };
 
   function _get(key, defaultVal) {
@@ -149,6 +150,31 @@ const Storage = (function() {
     return _set(KEYS.SETTINGS, settings);
   }
 
+  // ---- 收藏单词 ----
+  function getStarredWords() {
+    return _get(KEYS.STARRED_WORDS, {});
+  }
+
+  function saveStarredWords(starred) {
+    return _set(KEYS.STARRED_WORDS, starred);
+  }
+
+  function toggleStarWord(wordId) {
+    const starred = getStarredWords();
+    if (starred[wordId]) {
+      delete starred[wordId];
+    } else {
+      starred[wordId] = Date.now();
+    }
+    saveStarredWords(starred);
+    return !!starred[wordId];
+  }
+
+  function isWordStarred(wordId) {
+    const starred = getStarredWords();
+    return !!starred[wordId];
+  }
+
   // ---- 数据重置 ----
   function resetAll() {
     Object.values(KEYS).forEach(key => localStorage.removeItem(key));
@@ -175,6 +201,10 @@ const Storage = (function() {
     recordDailyAction,
     getSettings,
     saveSettings,
+    getStarredWords,
+    saveStarredWords,
+    toggleStarWord,
+    isWordStarred,
     resetAll,
     exportData,
     startSession,

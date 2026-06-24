@@ -204,6 +204,7 @@ const App = (function() {
       <div class="sub-nav">
         <button class="sub-nav-btn active" onclick="App.showWordLearn()">学习新词</button>
         <button class="sub-nav-btn" onclick="App.showWordReview()">复习</button>
+        <button class="sub-nav-btn" onclick="App.showWordBook()">单词本</button>
         <button class="sub-nav-btn" onclick="App.showWordSpelling()">拼写</button>
       </div>
       <div id="word-content">
@@ -256,6 +257,7 @@ const App = (function() {
       return;
     }
 
+    const isStarred = Storage.isWordStarred(word.id);
     const container = document.getElementById('word-content');
     const hasPrev = currentWordIndex > 0;
 
@@ -276,6 +278,7 @@ const App = (function() {
             <div class="flashcard-front">
               <div class="word-display">
                 <h2 class="word-german">${word.german}</h2>
+                <button class="star-btn ${isStarred ? 'active' : ''}" onclick="event.stopPropagation(); App.toggleStar('${word.id}')" title="收藏">${isStarred ? '⭐' : '☆'}</button>
                 <button class="sound-btn" onclick="event.stopPropagation(); App.speak('${word.german}')" title="听发音">🔊</button>
               </div>
               ${word.wordType ? `<span class="word-type-badge">${getWordTypeLabel(word.wordType)}</span>` : ''}
@@ -392,33 +395,204 @@ const App = (function() {
     renderWordLearnCard();
   }
 
-  // ---- 复习单词（改进版：先评价→看释义→手动下一个）----
+  // ---- 复习单词（模式选择 + 多种复习模式）----
   function showWordReview() {
     document.querySelectorAll('.sub-nav-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.sub-nav-btn')[1].classList.add('active');
 
     const dueIds = SpacedRepetition.getDueWords(wordProgress);
+    const learnedIds = Object.keys(wordProgress).filter(id => wordProgress[id].isLearning);
+    const mistakeIds = Object.keys(wordProgress).filter(id => {
+      const p = wordProgress[id];
+      return p.isLearning && p.incorrectCount > p.correctCount;
+    });
+    const starredIds = Object.keys(Storage.getStarredWords());
+    // Also filter starred to those that exist in word data
+    const validStarred = starredIds.filter(id => WORD_DATA.find(w => w.id === id));
 
+    document.getElementById('word-content').innerHTML = `
+      <div class="review-mode-select">
+        <div class="review-mode-card" onclick="App.startDueReview()">
+          <div class="review-mode-icon">🔄</div>
+          <div class="review-mode-info">
+            <div class="review-mode-title">到期复习</div>
+            <div class="review-mode-desc">SM-2 算法安排的到期单词</div>
+          </div>
+          ${dueIds.length > 0 ? `<span class="review-mode-badge">${dueIds.length}</span>` : '<span style="font-size:12px;color:var(--text-light);">0</span>'}
+        </div>
+        <div class="review-mode-card" onclick="App.startFullReview()">
+          <div class="review-mode-icon">📚</div>
+          <div class="review-mode-info">
+            <div class="review-mode-title">全部回顾</div>
+            <div class="review-mode-desc">回顾所有已学的单词</div>
+          </div>
+          <span class="review-mode-badge">${learnedIds.length}</span>
+        </div>
+        ${mistakeIds.length > 0 ? `
+        <div class="review-mode-card" onclick="App.startMistakeReview()">
+          <div class="review-mode-icon">❌</div>
+          <div class="review-mode-info">
+            <div class="review-mode-title">错题重练</div>
+            <div class="review-mode-desc">重点复习易错单词</div>
+          </div>
+          <span class="review-mode-badge" style="background:var(--danger);">${mistakeIds.length}</span>
+        </div>` : ''}
+        <div class="review-mode-card" onclick="App.startRandomReview()">
+          <div class="review-mode-icon">🎲</div>
+          <div class="review-mode-info">
+            <div class="review-mode-title">随机挑战</div>
+            <div class="review-mode-desc">随机抽取 10 个单词</div>
+          </div>
+        </div>
+        ${validStarred.length > 0 ? `
+        <div class="review-mode-card" onclick="App.startStarredReview()">
+          <div class="review-mode-icon">⭐</div>
+          <div class="review-mode-info">
+            <div class="review-mode-title">收藏复习</div>
+            <div class="review-mode-desc">复习收藏的单词</div>
+          </div>
+          <span class="review-mode-badge" style="background:var(--warning);">${validStarred.length}</span>
+        </div>` : ''}
+        <div class="review-mode-card" onclick="App.startLevelReview()">
+          <div class="review-mode-icon">📊</div>
+          <div class="review-mode-info">
+            <div class="review-mode-title">按等级选择</div>
+            <div class="review-mode-desc">选择特定熟练度的单词</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  /** 启动各种复习模式 */
+  function startDueReview() {
+    const dueIds = SpacedRepetition.getDueWords(wordProgress);
     if (dueIds.length === 0) {
       document.getElementById('word-content').innerHTML = `
         <div class="empty-state">
           <div class="empty-icon">✅</div>
-          <p>暂无待复习的单词！</p>
-          <p>学些新词吧</p>
-          <button class="btn btn-primary" onclick="App.showWordLearn()">学习新词</button>
+          <p>暂无待复习的到期单词！</p>
+          <p>学些新词或选择其他复习模式</p>
+          <button class="btn btn-primary" onclick="App.showWordLearn()" style="margin-top:12px;">学习新词</button>
+          <button class="btn btn-outline" onclick="App.showWordReview()" style="margin-top:8px;">返回</button>
         </div>
       `;
       return;
     }
-
-    // 打乱顺序
     reviewQueue = shuffleArray(dueIds);
     reviewIndex = 0;
     currentWordFlipped = false;
     awaitingNext = false;
     reviewHistory = [];
-
     renderReviewCard();
+  }
+
+  function startFullReview() {
+    const learnedIds = Object.keys(wordProgress).filter(id => wordProgress[id].isLearning);
+    if (learnedIds.length === 0) {
+      showEmptyReview('还没有已学的单词，先去学习新词吧！');
+      return;
+    }
+    reviewQueue = shuffleArray(learnedIds);
+    reviewIndex = 0;
+    currentWordFlipped = false;
+    awaitingNext = false;
+    reviewHistory = [];
+    renderReviewCard();
+  }
+
+  function startMistakeReview() {
+    const mistakeIds = Object.keys(wordProgress).filter(id => {
+      const p = wordProgress[id];
+      return p.isLearning && p.incorrectCount > p.correctCount;
+    });
+    if (mistakeIds.length === 0) {
+      showEmptyReview('没有错题！继续保持 💪');
+      return;
+    }
+    // Sort by incorrectCount descending (worst first)
+    mistakeIds.sort((a, b) => (wordProgress[b].incorrectCount || 0) - (wordProgress[a].incorrectCount || 0));
+    reviewQueue = shuffleArray(mistakeIds.slice(0, 20));
+    reviewIndex = 0;
+    currentWordFlipped = false;
+    awaitingNext = false;
+    reviewHistory = [];
+    renderReviewCard();
+  }
+
+  function startRandomReview() {
+    const allIds = Object.keys(wordProgress);
+    const pool = allIds.length > 20 ? allIds : WORD_DATA.map(w => w.id);
+    reviewQueue = shuffleArray(pool).slice(0, 10);
+    reviewIndex = 0;
+    currentWordFlipped = false;
+    awaitingNext = false;
+    reviewHistory = [];
+    renderReviewCard();
+  }
+
+  function startStarredReview() {
+    const starredIds = Object.keys(Storage.getStarredWords());
+    const validIds = starredIds.filter(id => WORD_DATA.find(w => w.id === id));
+    if (validIds.length === 0) {
+      showEmptyReview('还没有收藏单词！在单词本中点击 ⭐ 收藏');
+      return;
+    }
+    reviewQueue = shuffleArray(validIds);
+    reviewIndex = 0;
+    currentWordFlipped = false;
+    awaitingNext = false;
+    reviewHistory = [];
+    renderReviewCard();
+  }
+
+  function startLevelReview() {
+    const levels = [0, 1, 2, 3, 4, 5];
+    const levelCounts = {};
+    levels.forEach(lv => {
+      levelCounts[lv] = Object.keys(wordProgress).filter(id => wordProgress[id].level === lv).length;
+    });
+    const container = document.getElementById('word-content');
+    container.innerHTML = `
+      <div class="review-mode-select">
+        <div class="section-title" style="margin:0 0 12px 0;padding:0;">选择熟练度等级</div>
+        ${levels.map(lv => {
+          const count = levelCounts[lv] || 0;
+          const labels = ['未学/遗忘', '初学', '熟悉', '掌握', '熟练', '精通'];
+          return `
+          <div class="review-mode-card" onclick="App.startLevelReviewByLevel(${lv})" style="${count === 0 ? 'opacity:0.4;pointer-events:none;' : ''}">
+            <div class="review-mode-icon">L${lv}</div>
+            <div class="review-mode-info">
+              <div class="review-mode-title">Lv${lv} — ${labels[lv]}</div>
+              <div class="review-mode-desc">${count} 个单词</div>
+            </div>
+            ${count > 0 ? `<span class="review-mode-badge">${count}</span>` : ''}
+          </div>`;
+        }).join('')}
+        <button class="btn btn-outline" onclick="App.showWordReview()" style="margin-top:8px;">返回</button>
+      </div>
+    `;
+  }
+
+  function startLevelReviewByLevel(level) {
+    const ids = Object.keys(wordProgress).filter(id => wordProgress[id].level === level);
+    if (ids.length === 0) return;
+    reviewQueue = shuffleArray(ids);
+    reviewIndex = 0;
+    currentWordFlipped = false;
+    awaitingNext = false;
+    reviewHistory = [];
+    renderReviewCard();
+  }
+
+  function showEmptyReview(msg) {
+    document.getElementById('word-content').innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">📭</div>
+        <p>${msg}</p>
+        <button class="btn btn-primary" onclick="App.showWordReview()" style="margin-top:12px;">返回</button>
+      </div>
+    `;
   }
 
   function renderReviewCard() {
@@ -440,6 +614,7 @@ const App = (function() {
     if (!word) { reviewIndex++; renderReviewCard(); return; }
 
     const progress = wordProgress[wordId] || {};
+    const isStarred = Storage.isWordStarred(wordId);
     const container = document.getElementById('word-content');
     const hasPrev = reviewIndex > 0;
 
@@ -459,7 +634,8 @@ const App = (function() {
             <div class="flashcard-front">
               <div class="word-display">
                 <h2 class="word-german">${word.german}</h2>
-                <button class="sound-btn" onclick="event.stopPropagation(); App.speak('${word.german}')">🔊</button>
+                <button class="star-btn ${isStarred ? 'active' : ''}" onclick="event.stopPropagation(); App.toggleStar('${word.id}')" title="收藏">${isStarred ? '⭐' : '☆'}</button>
+                <button class="sound-btn" onclick="event.stopPropagation(); App.speak('${word.german}')" title="听发音">🔊</button>
               </div>
               ${word.wordType ? `<span class="word-type-badge">${getWordTypeLabel(word.wordType)}</span>` : ''}
               ${!awaitingNext ? '<p class="flip-hint">想想这个词的意思</p>' : ''}
@@ -557,7 +733,7 @@ const App = (function() {
   // ---- 拼写练习 ----
   function showWordSpelling() {
     document.querySelectorAll('.sub-nav-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.sub-nav-btn')[2].classList.add('active');
+    document.querySelectorAll('.sub-nav-btn')[3].classList.add('active');
 
     // 选择已学习但等级不高的词
     const reviewIds = Object.keys(wordProgress).filter(id =>
@@ -689,6 +865,199 @@ const App = (function() {
   function nextSpelling() {
     currentWordIndex++;
     renderSpellingCard();
+  }
+
+  // ---- 收藏/取消收藏 ----
+  function toggleStar(wordId) {
+    const nowStarred = Storage.toggleStarWord(wordId);
+    // Re-render current view to update star button state
+    const wordData = WORD_DATA.find(w => w.id === wordId);
+    if (!wordData) return;
+    // Find and update the star button in the current view
+    const starBtns = document.querySelectorAll('.star-btn');
+    starBtns.forEach(btn => {
+      if (btn.closest('.word-card-container') || btn.closest('.word-book-item') || btn.closest('.word-detail-modal')) {
+        btn.textContent = nowStarred ? '⭐' : '☆';
+        btn.classList.toggle('active', nowStarred);
+      }
+    });
+  }
+
+  // ---- 单词本（浏览器/搜索/筛选）----
+  function showWordBook() {
+    document.querySelectorAll('.sub-nav-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.sub-nav-btn')[2].classList.add('active');
+
+    const wordTypeFilter = ['all', 'verb', 'noun', 'adj', 'adv', 'prep', 'conj'];
+    const statusFilter = ['all', 'learning', 'mastered', 'new', 'starred'];
+    const statusLabels = { all: '全部', learning: '学习中', mastered: '已掌握', new: '未学', starred: '收藏' };
+
+    const container = document.getElementById('word-content');
+    container.innerHTML = `
+      <div class="word-book-container">
+        <div class="word-search-box">
+          <span class="word-search-icon">🔍</span>
+          <input type="text" class="word-search-input" id="wb-search"
+            placeholder="搜索德语或中文..." autocomplete="off"
+            oninput="App.filterWordBook()">
+        </div>
+        <div class="word-filter-chips" id="wb-type-chips">
+          ${wordTypeFilter.map(t => `
+            <button class="filter-chip ${t === 'all' ? 'active' : ''}" data-filter="${t}"
+              onclick="App.setWordTypeFilter('${t}')">${getWordTypeLabel(t) || '全部'}</button>
+          `).join('')}
+        </div>
+        <div class="word-filter-chips" id="wb-status-chips">
+          ${statusFilter.map(s => `
+            <button class="filter-chip ${s === 'all' ? 'active' : ''}" data-filter="${s}"
+              onclick="App.setWordStatusFilter('${s}')">${statusLabels[s]}</button>
+          `).join('')}
+        </div>
+        <div id="wb-list">
+          <!-- 由 filterWordBook 填充 -->
+        </div>
+      </div>
+    `;
+    // Initialize filter state
+    dom._wbTypeFilter = 'all';
+    dom._wbStatusFilter = 'all';
+    filterWordBook();
+  }
+
+  function setWordTypeFilter(type) {
+    dom._wbTypeFilter = type;
+    document.querySelectorAll('#wb-type-chips .filter-chip').forEach(chip => {
+      chip.classList.toggle('active', chip.dataset.filter === type);
+    });
+    filterWordBook();
+  }
+
+  function setWordStatusFilter(status) {
+    dom._wbStatusFilter = status;
+    document.querySelectorAll('#wb-status-chips .filter-chip').forEach(chip => {
+      chip.classList.toggle('active', chip.dataset.filter === status);
+    });
+    filterWordBook();
+  }
+
+  function filterWordBook() {
+    const search = (document.getElementById('wb-search')?.value || '').toLowerCase().trim();
+    const typeFilter = dom._wbTypeFilter || 'all';
+    const statusFilter = dom._wbStatusFilter || 'all';
+
+    let filtered = WORD_DATA.filter(word => {
+      // Search
+      if (search) {
+        const matchesSearch = word.german.toLowerCase().includes(search) ||
+                             word.chinese.toLowerCase().includes(search);
+        if (!matchesSearch) return false;
+      }
+      // Type filter
+      if (typeFilter !== 'all' && word.wordType !== typeFilter) return false;
+      // Status filter
+      if (statusFilter !== 'all') {
+        const prog = wordProgress[word.id];
+        const isStarred = Storage.isWordStarred(word.id);
+        switch (statusFilter) {
+          case 'learning': if (!prog?.isLearning) return false; break;
+          case 'mastered': if (!prog?.isLearning || (prog.level || 0) < 3) return false; break;
+          case 'new': if (prog?.isLearning) return false; break;
+          case 'starred': if (!isStarred) return false; break;
+        }
+      }
+      return true;
+    });
+
+    const list = document.getElementById('wb-list');
+    if (filtered.length === 0) {
+      list.innerHTML = `<div class="empty-state" style="padding:40px 0;"><p>没有匹配的单词</p></div>`;
+      return;
+    }
+
+    list.innerHTML = `
+      <div class="word-book-stats">共 ${filtered.length} 个单词</div>
+      <div class="word-book-list">
+        ${filtered.map(word => {
+          const prog = wordProgress[word.id] || {};
+          const isStarred = Storage.isWordStarred(word.id);
+          const level = prog.level !== undefined ? prog.level : 0;
+          const isLearned = prog.isLearning || false;
+          return `
+          <div class="word-book-item" onclick="App.showWordDetail('${word.id}')">
+            <div class="word-book-main">
+              <div class="word-book-word">
+                ${word.german}
+                <button class="star-btn ${isStarred ? 'active' : ''}"
+                  onclick="event.stopPropagation(); App.toggleStar('${word.id}')">${isStarred ? '⭐' : '☆'}</button>
+              </div>
+              <div class="word-book-chinese">${word.chinese}${word.preposition ? ' — ' + word.preposition : ''}</div>
+            </div>
+            <div class="word-book-right">
+              ${isLearned ? `<span class="word-book-level">Lv${level}</span>` : '<span class="word-book-type" style="background:#FFF0F0;color:#999;">新</span>'}
+              ${word.wordType ? `<span class="word-book-type">${getWordTypeLabel(word.wordType)}</span>` : ''}
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  // ---- 单词详情弹窗 ----
+  function showWordDetail(wordId) {
+    const word = WORD_DATA.find(w => w.id === wordId);
+    if (!word) return;
+    const prog = wordProgress[wordId] || {};
+    const isStarred = Storage.isWordStarred(wordId);
+    const level = prog.level !== undefined ? prog.level : 0;
+    const isLearned = prog.isLearning || false;
+
+    const overlay = document.createElement('div');
+    overlay.className = 'word-detail-overlay';
+    overlay.onclick = function(e) { if (e.target === this) this.remove(); };
+    overlay.innerHTML = `
+      <div class="word-detail-modal">
+        <button class="word-detail-close" onclick="this.closest('.word-detail-overlay').remove()">✕</button>
+        <div class="word-details" style="text-align:left;">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">
+            <h2 class="word-german" style="font-size:28px;">${word.german}</h2>
+            <button class="star-btn ${isStarred ? 'active' : ''}" onclick="App.toggleStar('${wordId}')" style="font-size:24px;">${isStarred ? '⭐' : '☆'}</button>
+            <button class="sound-btn" onclick="App.speak('${word.german}')" style="font-size:22px;">🔊</button>
+          </div>
+          ${word.wordType ? `<span class="word-type-badge">${getWordTypeLabel(word.wordType)}</span>` : ''}
+          <div class="word-chinese" style="text-align:left;font-size:22px;margin:8px 0 16px;">${word.chinese}</div>
+          ${isLearned ? `<div class="word-info"><span class="info-label">熟练度：</span>Lv${level} (${['未学','遗忘','初学','熟悉','掌握','熟练','精通'][level] || '未知'})</div>` : ''}
+          ${prog.correctCount !== undefined && prog.incorrectCount !== undefined ? `
+          <div class="word-info"><span class="info-label">正确/错误：</span>${prog.correctCount} / ${prog.incorrectCount}</div>` : ''}
+          ${word.preposition ? `<div class="word-info"><span class="info-label">搭配：</span>${word.preposition}</div>` : ''}
+          ${word.case ? `<div class="word-info"><span class="info-label">格位：</span>${word.case}</div>` : ''}
+          ${word.conjugation ? `<div class="word-info"><span class="info-label">变位：</span>${word.conjugation}</div>` : ''}
+          ${word.example ? `
+          <div class="word-example" style="margin-top:12px;">
+            <div class="example-de">${word.example}</div>
+            <div class="example-cn">${word.exampleCn || ''}</div>
+          </div>` : ''}
+        </div>
+        <div style="display:flex;gap:8px;margin-top:16px;">
+          <button class="btn btn-primary btn-sm" onclick="App.quickReviewWord('${wordId}')" style="flex:1;">复习这个词</button>
+          <button class="btn btn-outline btn-sm" onclick="this.closest('.word-detail-overlay').remove()" style="flex:1;">关闭</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+  }
+
+  /** 在单词详情中点击"复习这个词" */
+  function quickReviewWord(wordId) {
+    // Close the modal
+    const overlay = document.querySelector('.word-detail-overlay');
+    if (overlay) overlay.remove();
+    // Start a single-word review
+    reviewQueue = [wordId];
+    reviewIndex = 0;
+    currentWordFlipped = false;
+    awaitingNext = false;
+    reviewHistory = [];
+    renderReviewCard();
   }
 
   // ---- 知识点列表 ----
@@ -1299,6 +1668,12 @@ const App = (function() {
     // Word section methods
     showWordLearn,
     showWordReview,
+    showWordBook,
+    setWordTypeFilter,
+    setWordStatusFilter,
+    filterWordBook,
+    showWordDetail,
+    quickReviewWord,
     showWordSpelling,
     renderWordLearnCard,
     judgeWord,
@@ -1309,6 +1684,18 @@ const App = (function() {
     checkSpelling,
     skipSpelling,
     nextSpelling,
+
+    // Review modes
+    startDueReview,
+    startFullReview,
+    startMistakeReview,
+    startRandomReview,
+    startStarredReview,
+    startLevelReview,
+    startLevelReviewByLevel,
+
+    // Star toggle
+    toggleStar,
 
     // Quiz methods
     checkQuizAnswer,
